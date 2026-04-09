@@ -1,0 +1,156 @@
+#include <Arduino.h>
+#include <SPI.h>
+#include <LoRa.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <vector>
+#include <algorithm>
+
+// --- LINAO SPECIFIC CONFIGURATION ---
+const String NODE_ID = "L:";     // Identifier for Linao Talisay
+const int STAGGER_DELAY = 0;     // No initial delay for the first node
+// ------------------------------------
+
+// Hardware Pins for LilyGo T-LoRa32 v1.6.1
+#define TRIG_PIN 13
+#define ECHO_PIN 12
+#define OLED_SDA 21
+#define OLED_SCL 22
+#define OLED_RST -1
+#define SCK 5
+#define MISO 19
+#define MOSI 27
+#define SS 18
+#define RST 23
+#define DIO0 26
+#define BAND 915E6 
+
+Adafruit_SSD1306 display(128, 64, &Wire, OLED_RST);
+
+// Calibration and Logic Constants
+const float SENSOR_HEIGHT_CM = 200.0; // 2 meters above ground
+const float NOISE_TOLERANCE = 5.0;    // Ignore small jitters under 5cm
+const int STABILITY_REQUIRED = 5;     // Must be stable for 5 cycles to be "Water"
+
+// Filtering State Variables
+float confirmedWaterLevel = 0;
+float pendingWaterLevel = 0;
+int confidenceCount = 0;
+bool isVariable = false;
+
+// Filter to remove electrical noise and spikes
+float getMedianDistance() {
+    std::vector<float> samples;
+    for(int i = 0; i < 5; i++) {
+        digitalWrite(TRIG_PIN, LOW);
+        delayMicroseconds(2);
+        digitalWrite(TRIG_PIN, HIGH);
+        delayMicroseconds(10);
+        digitalWrite(TRIG_PIN, LOW);
+        
+        long duration = pulseIn(ECHO_PIN, HIGH, 30000); // 30ms timeout
+        float d = (duration == 0) ? SENSOR_HEIGHT_CM : (duration * 0.034 / 2);
+        samples.push_back(d);
+        delay(30);
+    }
+    std::sort(samples.begin(), samples.end());
+    return samples[2]; // Median value
+}
+
+void setup() {
+    Serial.begin(115200);
+    pinMode(TRIG_PIN, OUTPUT);
+    pinMode(ECHO_PIN, INPUT);
+
+    // Initial stagger delay (0ms for Linao)
+    delay(STAGGER_DELAY);
+
+    // Initialize OLED
+    Wire.begin(OLED_SDA, OLED_SCL);
+    if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+        Serial.println("OLED Failed");
+        for(;;);
+    }
+    
+    display.clearDisplay();
+    display.setTextColor(WHITE);
+    display.setTextSize(1);
+    display.setCursor(0,10);
+    display.println("LINAO NODE ACTIVE");
+    display.display();
+
+    // Initialize LoRa
+    SPI.begin(SCK, MISO, MOSI, SS);
+    LoRa.setPins(SS, RST, DIO0);
+    if (!LoRa.begin(BAND)) {
+        Serial.println("LoRa Error");
+        while (1);
+    }
+    Serial.println("Linao Node Initialized.");
+}
+
+void loop() {
+    // 1. Get filtered distance
+    float currentDist = getMedianDistance();
+    float currentLevel = SENSOR_HEIGHT_CM - currentDist;
+    if (currentLevel < 0) currentLevel = 0;
+
+    // 2. Filter: Water vs Variable (Human/Animal)
+    // If change is too big, mark as Variable and wait for stability
+    if (abs(currentLevel - confirmedWaterLevel) > NOISE_TOLERANCE) {
+        if (abs(currentLevel - pendingWaterLevel) < NOISE_TOLERANCE) {
+            confidenceCount++;
+        } else {
+            pendingWaterLevel = currentLevel;
+            confidenceCount = 0;
+        }
+
+        // If it hasn't stayed consistent for 5 cycles (~7 seconds), it's a variable
+        if (confidenceCount < STABILITY_REQUIRED) {
+            isVariable = true;
+        } else {
+            confirmedWaterLevel = currentLevel;
+            isVariable = false;
+        }
+    } else {
+        isVariable = false;
+        confidenceCount = 0; 
+    }
+
+    // 3. Transmit via LoRa
+    LoRa.beginPacket();
+    LoRa.print(NODE_ID); 
+    if (isVariable) {
+        LoRa.print("VARIABLE");
+        Serial.println("Linao: Variable Detected (Ignoring)");
+    } else {
+        LoRa.print(confirmedWaterLevel, 1);
+        Serial.printf("Linao Water: %.1f cm\n", confirmedWaterLevel);
+    }
+    LoRa.endPacket();
+
+    // 4. Local OLED Feedback
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.setTextSize(1);
+    display.print("SITE: LINAO");
+    
+    if (isVariable) {
+        display.setTextSize(2);
+        display.setCursor(15, 25);
+        display.println("VARIABLE");
+    } else {
+        display.setTextSize(1);
+        display.setCursor(0, 20);
+        display.println("Confirmed Level:");
+        display.setTextSize(2);
+        display.setCursor(0, 35);
+        display.print(confirmedWaterLevel, 1);
+        display.println(" cm");
+    }
+    display.display();
+
+    // Main cycle delay (5 seconds between updates)
+    delay(5000); 
+}

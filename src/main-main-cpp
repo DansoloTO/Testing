@@ -1,0 +1,80 @@
+#include <Arduino.h>
+#include <SPI.h>
+#include <LoRa.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// Sensor Pins
+#define TRIG_PIN 13
+#define ECHO_PIN 12
+
+// OLED & LoRa Pins (Standard T-LoRa32 v1.6.1)
+#define OLED_SDA 21
+#define OLED_SCL 22
+#define OLED_RST -1
+#define SCK 5
+#define MISO 19
+#define MOSI 27
+#define SS 18
+#define RST 23
+#define DIO0 26
+#define BAND 915E6 
+
+Adafruit_SSD1306 display(128, 64, &Wire, OLED_RST);
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+
+  Wire.begin(OLED_SDA, OLED_SCL);
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+
+  display.clearDisplay();
+  display.setTextColor(WHITE);
+  display.setCursor(0,10);
+  display.println("SENDER ACTIVE");
+  display.println("Initializing LoRa...");
+  display.display();
+
+  SPI.begin(SCK, MISO, MOSI, SS);
+  LoRa.setPins(SS, RST, DIO0);
+  if (!LoRa.begin(BAND)) {
+    Serial.println("LoRa Error!");
+    while (1);
+  }
+}
+
+void loop() {
+  // 1. Get distance
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  long duration = pulseIn(ECHO_PIN, HIGH);
+  float distance = duration * 0.034 / 2;
+
+  // 2. Display on Local OLED
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setCursor(0,0);
+  display.println("DISTANCE MEASURED:");
+  display.setTextSize(2);
+  display.setCursor(0,25);
+  display.print(distance, 1);
+  display.print(" cm");
+  display.display();
+
+  // 3. Send to Receiver
+  Serial.print("Sending: ");
+  Serial.println(distance);
+  
+  LoRa.beginPacket();
+  LoRa.print(distance); 
+  LoRa.endPacket();
+
+  delay(2000); 
+}

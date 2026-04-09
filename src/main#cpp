@@ -1,0 +1,68 @@
+#include <Arduino.h>
+#include <SPI.h>
+#include <LoRa.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// OLED Pins (Standard for your working board)
+#define OLED_SDA 21
+#define OLED_SCL 22
+#define OLED_RST -1
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+
+// LoRa Pins for v1.6.1
+#define SCK     5
+#define MISO    19
+#define MOSI    27
+#define SS      18
+#define RST     23
+#define DIO0    26
+
+// Set frequency based on your local regulations (check your board's label)
+// 433E6 for Asia, 868E6 for Europe, 915E6 for North America
+#define BAND    915E6 
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RST);
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+
+  Wire.begin(OLED_SDA, OLED_SCL);
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+
+  // TESTING MESSAGE - If you see this, the upload finally worked!
+  display.clearDisplay();
+  display.setTextColor(WHITE);
+  display.setCursor(0,10);
+  display.setTextSize(2); // Big text
+  display.println("SENDER v2");
+  display.setTextSize(1);
+  display.println("Checking LoRa...");
+  display.display();
+  
+  delay(3000); // Give yourself time to read it
+
+  SPI.begin(SCK, MISO, MOSI, SS);
+  LoRa.setPins(SS, RST, DIO0);
+  if (!LoRa.begin(BAND)) {
+    while (1);
+  }
+}
+
+void loop() {
+  // Send a packet every 5 seconds
+  Serial.print("Sending packet...");
+  LoRa.beginPacket();
+  LoRa.print("Hello from T-LoRa32!");
+  LoRa.endPacket();
+  
+  display.clearDisplay();
+  display.setCursor(0,10);
+  display.println("Packet Sent!");
+  display.display();
+  
+  delay(5000);
+}
